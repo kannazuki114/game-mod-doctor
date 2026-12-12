@@ -1,0 +1,4 @@
+interface:
+  display_name: "Game Mod Doctor · 游戏模组排错"
+  short_description: "检查游戏模组依赖、加载顺序和崩溃日志，生成可撤销的修复与兼容补丁"
+  default_prompt: "使用 $game-mod-doctor 排查指定游戏的 Mod 冲突和最近一次启动日志，先给出有依据的解决方案。"
