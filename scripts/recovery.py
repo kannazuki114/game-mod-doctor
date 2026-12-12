@@ -180,7 +180,7 @@ def _undo(state, folder, journal, roots, status):
     for path, data, new in reversed(pending):
         if data is None:
             _check(path, new)
-            path.unlink()
+            _safe(path).unlink()
         else:
             _write(path, data, new)
     for path in reversed(dirs):
@@ -214,8 +214,12 @@ def apply(
         for path, data in changes.files.items():
             if path.is_dir():
                 raise ValueError(f"Expected file: {path}")
-            after[str(path)] = _digest(data)
-            missing_dirs.update(p for p in path.parents if not p.exists())
+            if data is None:
+                # 值为 None 表示事务性删除目标文件，不创建父目录。
+                after[str(path)] = MISSING
+            else:
+                after[str(path)] = _digest(data)
+                missing_dirs.update(p for p in path.parents if not p.exists())
         dirs = sorted(missing_dirs, key=lambda p: (len(p.parts), str(p)))
         _validate(state, roots, files, moves, dirs)
         for src, dst in moves:
@@ -245,7 +249,12 @@ def apply(
             for path in dirs:
                 _safe(path).mkdir()
             for path, data in changes.files.items():
-                _write(path, data, before[str(path)])
+                if data is None:
+                    if before[str(path)] != MISSING:
+                        _check(path, before[str(path)])
+                        _safe(path).unlink()
+                else:
+                    _write(path, data, before[str(path)])
             for src, dst in moves:
                 _move(src, dst, before[str(src)])
             verify()

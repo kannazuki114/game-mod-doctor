@@ -15,7 +15,24 @@ from xml.etree import ElementTree as ET
 
 import knowledge
 import recovery
-from adapters import barotrauma, darkest, elin, generic, kenshi, stardew, sts2
+import security
+from adapters import (
+    barotrauma,
+    darkest,
+    dst,
+    elin,
+    generic,
+    isaac,
+    kenshi,
+    noita,
+    stardew,
+    stellaris,
+    sts,
+    sts2,
+    tmodloader,
+    vpet,
+    zomboid,
+)
 from diagnostics import asset_overlaps, diagnose, older
 from discovery import PROCESSES, discover, managers, resolve
 from load_order import arrange, closure, isolation
@@ -26,12 +43,22 @@ from patches import plan_patch
 ADAPTERS = {
     "barotrauma": barotrauma,
     "darkest": darkest,
+    "dst": dst,
     "elin": elin,
     "generic": generic,
+    "isaac": isaac,
     "kenshi": kenshi,
+    "noita": noita,
     "stardew": stardew,
+    "stellaris": stellaris,
+    "sts": sts,
     "sts2": sts2,
+    "tmodloader": tmodloader,
+    "vpet": vpet,
+    "zomboid": zomboid,
 }
+READONLY_GAMES = {"darkest", "elin", "generic", "dst", "stellaris", "vpet"}
+UNORDERED_GAMES = {"stardew", "tmodloader", "isaac"}
 STATE = Path(os.getenv("LOCALAPPDATA", Path.home() / ".local/share")) / "GameModDoctor"
 
 
@@ -42,6 +69,7 @@ def arguments(argv):
         choices=[
             "discover",
             "scan",
+            "audit",
             "plan",
             "apply",
             "restore",
@@ -53,7 +81,7 @@ def arguments(argv):
         ],
     )
     p.add_argument("--game", default="")
-    for flag in ["root", "steam", "workshop", "user", "log", "previous", "patch", "order"]:
+    for flag in ["root", "steam", "workshop", "user", "log", "previous", "patch", "order", "path"]:
         p.add_argument("--" + flag, type=Path)
     p.add_argument("--profile", default="")
     p.add_argument("--state", type=Path, default=STATE)
@@ -61,12 +89,16 @@ def arguments(argv):
         p.add_argument("--" + flag, action="append", default=[])
     p.add_argument("--before", nargs=2, action="append", default=[], metavar=("FIRST", "SECOND"))
     p.add_argument("--with-requirements", action="store_true")
-    for flag in ["deep", "full", "export"]:
+    for flag in ["deep", "full", "export", "audit"]:
         p.add_argument("--" + flag, action="store_true")
+    p.add_argument("--only-active", action="store_true")
     for flag in ["source", "note", "confirm", "transaction"]:
         p.add_argument("--" + flag, default="")
     args = p.parse_args(argv)
-    if args.action != "discover" and not args.game:
+    if args.action == "audit":
+        if bool(args.game) == bool(args.path):
+            raise ValueError("audit 需要指定 --game 或 --path 其中之一")
+    elif args.action != "discover" and not args.game:
         raise ValueError("需要 --game 游戏名、别名或 AppID")
     args.state = args.state.absolute()
     return args
@@ -102,6 +134,11 @@ def context(args, games):
 
 
 def roots(ctx):
+    if ctx.game in READONLY_GAMES:
+        raise ValueError("该适配器只读")
+    adapter = ADAPTERS.get(ctx.game)
+    if adapter and hasattr(adapter, "roots_for"):
+        return adapter.roots_for(ctx)
     if ctx.game == "sts2":
         configs = sts2.configs_for(ctx)
         if len(configs) != 1:
@@ -141,7 +178,7 @@ def check_processes(game):
     if not processes:
         raise RuntimeError("无法确认游戏进程是否在运行")
     busy = processes.intersection(
-        p.casefold() for p in [*PROCESSES[game], "ModOrganizer.exe", "Vortex.exe"]
+        p.casefold() for p in [*PROCESSES.get(game, []), "ModOrganizer.exe", "Vortex.exe"]
     )
     if busy:
         raise RuntimeError("游戏或管理器运行中: " + ", ".join(sorted(busy)))
@@ -150,13 +187,14 @@ def check_processes(game):
 def summary(report, args, valid, stale):
     ctx = report.ctx
     issues = sorted(report.issues, key=lambda row: {"error": 0, "warning": 1}.get(row["severity"], 2))
-    status = (
-        "unknown"
-        if ctx.game in ("darkest", "generic")
-        else "candidate"
-        if ctx.game == "stardew"
-        else "configured"
-    )
+    if ctx.game in ("darkest", "generic"):
+        status = "unknown"
+    elif ctx.game == "stardew":
+        status = "candidate"
+    elif ctx.game == "dst":
+        status = "configured" if (report.active or report.config) else "unknown"
+    else:
+        status = "configured"
     result = dict(
         game=ctx.game,
         root=ctx.root,
@@ -236,9 +274,16 @@ def intended(report, args, edges):
         order.extend(m.id for m in report.mods if m.id.casefold() in required and m.id not in order)
     if any(x not in order or y not in order for x, y in args.before):
         raise ValueError("--before 两端都需出现在目标列表")
-    if report.ctx.game == "stardew":
-        if args.before or (args.order and set(order) == set(report.active) and order != report.active):
-            raise ValueError("SMAPI 自行管理顺序，只支持启停")
+    if report.ctx.game in UNORDERED_GAMES:
+        if args.before or (
+            args.order and set(order) == set(report.active) and order != report.active
+        ):
+            msg = (
+                "SMAPI 自行管理顺序，只支持启停"
+                if report.ctx.game == "stardew"
+                else f"{report.ctx.game} 由加载器或游戏自行管理顺序，只支持启停"
+            )
+            raise ValueError(msg)
         edges = []
     result = arrange(report, order, edges)
     selected = {m.id.casefold(): m for m in report.mods if m.id in result}
@@ -292,7 +337,10 @@ def export_patch(report, args):
 
 def preview(report, changes, order, spec, stamps, env):
     snapshot = recovery.snapshot(changes)
-    evidence = {str(p): hashlib.sha256(buf).hexdigest() for p, buf in changes.files.items()}
+    evidence = {
+        str(p): (None if buf is None else hashlib.sha256(buf).hexdigest())
+        for p, buf in changes.files.items()
+    }
     inputs = (
         {k: hashlib.sha256(Path(spec[k]).read_bytes()).hexdigest() for k in ("base", "left", "right")}
         if spec
@@ -321,6 +369,9 @@ def preview(report, changes, order, spec, stamps, env):
         "enable": [k for k in order if k not in report.active],
         "disable": [k for k in report.active if k not in order],
     }
+    deletes = [str(p) for p, buf in changes.files.items() if buf is None]
+    if deletes:
+        result["deletes"] = deletes
     if spec:
         result["patch_inputs"] = inputs
     if report.ctx.game == "sts2" and changes.files:
@@ -337,6 +388,11 @@ def execute(argv=None):
     games = discover(args.steam)
     if args.action == "discover":
         return {"games": games}
+    if args.action == "audit" and args.path:
+        output = security.audit_path(args.path, full=args.full)
+        if args.export:
+            output["report"] = knowledge.store(args.state, "reports", uuid4().hex, output)
+        return output
     ctx = context(args, games)
     adapter = ADAPTERS[ctx.game]
     state = args.state
@@ -353,6 +409,11 @@ def execute(argv=None):
         recovery.restore(state, args.transaction, roots(ctx), lambda row: check_restore(ctx, row))
         return {"restored": args.transaction}
     report = adapter.scan(ctx)
+    if args.action == "audit":
+        output = security.audit_report(report, only_active=args.only_active, full=args.full)
+        if args.export:
+            output["report"] = knowledge.store(state, "reports", uuid4().hex, output)
+        return output
     diagnose(report)
     if args.deep and ctx.game != "darkest":
         asset_overlaps(report)
@@ -362,6 +423,8 @@ def execute(argv=None):
     edges = [(rule["before"], rule["after"]) for rule in valid] + args.before
     if args.action in ("scan", "record"):
         output = summary(report, args, valid, stale)
+        if args.audit:
+            output["security"] = security.audit_report(report, only_active=args.only_active, full=args.full)
         output["stale_patches"] = knowledge.stale_patches(state, report, env)
         if report.active:
             try:
@@ -414,7 +477,9 @@ def execute(argv=None):
     def verify():
         after = adapter.scan(ctx)
         if not after.writable or (
-            sorted(after.active) != sorted(order) if ctx.game == "stardew" else after.active != order
+            sorted(after.active) != sorted(order)
+            if ctx.game in UNORDERED_GAMES
+            else after.active != order
         ):
             raise ValueError("复读的启用列表与计划不一致")
         arrange(after, after.active)

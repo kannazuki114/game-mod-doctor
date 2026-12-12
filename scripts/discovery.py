@@ -2,6 +2,7 @@
 
 import os
 import re
+import stat
 from pathlib import Path
 
 from models import Context
@@ -13,12 +14,33 @@ GAMES = {
     "262060": ("darkest", "暗黑地牢", "Darkest Dungeon", "暗黑地牢1", "Darkest Dungeon 1"),
     "2135150": ("elin", "艾琳", "Elin"),
     "413150": ("stardew", "星露谷", "Stardew Valley", "星露谷物语"),
+    "1281930": ("tmodloader", "泰拉瑞亚Mod", "泰拉瑞亚模组", "tModLoader", "tml"),
+    "646570": ("sts", "杀戮尖塔", "杀戮尖塔1", "Slay the Spire", "Slay the Spire 1"),
+    "108600": ("zomboid", "僵尸毁灭工程", "Project Zomboid", "pz"),
+    "250900": ("isaac", "以撒的结合", "以撒", "以撒的结合忏悔", "The Binding of Isaac", "The Binding of Isaac: Rebirth"),
+    "322330": ("dst", "饥荒联机版", "饥荒", "Don't Starve Together", "Don't Starve"),
+    "281990": ("stellaris", "群星", "Stellaris"),
+    "881100": ("noita", "Noita", "女巫"),
+    "1920960": ("vpet", "桌宠", "虚拟桌宠", "虚拟桌宠模拟器", "VPet", "VPet Simulator"),
 }
 PROCESSES = {
     "kenshi": ["kenshi_x64.exe", "kenshi_x32.exe", "kenshi.exe", "Kenshi Mod Manager.exe"],
     "sts2": ["SlayTheSpire2.exe", "sts2.exe"],
     "barotrauma": ["Barotrauma.exe", "DedicatedServer.exe", "BarotraumaModAssistant.exe"],
     "stardew": ["Stardew Valley.exe", "StardewModdingAPI.exe"],
+    "tmodloader": ["tModLoader.exe", "Terraria.exe"],
+    "sts": ["SlayTheSpire.exe"],
+    "zomboid": ["ProjectZomboid64.exe", "ProjectZomboid32.exe", "ProjectZomboidServer.exe"],
+    "isaac": ["isaac-ng.exe"],
+    "dst": [
+        "dontstarve_steam_x64.exe",
+        "dontstarve_steam.exe",
+        "dontstarve_dedicated_server_nullrenderer_x64.exe",
+        "dontstarve_dedicated_server_nullrenderer.exe",
+    ],
+    "stellaris": ["stellaris.exe", "dowser.exe"],
+    "noita": ["noita.exe", "noita_dev.exe"],
+    "vpet": ["VPet-Simulator.Windows.exe", "VPet.Solution.exe"],
 }
 MANAGERS = {
     "Mod Organizer 2": ("LOCALAPPDATA", "ModOrganizer"),
@@ -51,6 +73,134 @@ def steam_path():
     return Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)")) / "Steam"
 
 
+def documents_path() -> Path:
+    """获取当前用户的文档目录，Windows 下优先读取注册表 Shell 文件夹路径。"""
+    if os.name == "nt":
+        import winreg
+
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+            ) as key:
+                raw = winreg.QueryValueEx(key, "Personal")[0]
+            if isinstance(raw, str) and raw.strip():
+                expanded = os.path.expandvars(raw.strip())
+                if expanded:
+                    return Path(expanded)
+        except OSError:
+            pass
+    return Path.home() / "Documents"
+
+
+def _is_link(path: Path) -> bool:
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    return bool(
+        stat.S_ISLNK(info.st_mode)
+        or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def _has_link(path: Path) -> bool:
+    return any(_is_link(part) for part in (*reversed(path.parents), path))
+
+
+def _parse_doorstop_target(text: str) -> str:
+    target = ""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith(("#", ";", "[")) or "=" not in stripped:
+            continue
+        key, _, val = stripped.partition("=")
+        if key.strip().replace("_", "").casefold() != "targetassembly":
+            continue
+        val = val.strip()
+        if val[:1] in ('"', "'") and len(val) >= 2:
+            quote = val[0]
+            end = val.find(quote, 1)
+            val = val[1:end] if end != -1 else val[1:]
+        else:
+            val = re.sub(r"\s+[;#].*$", "", val).strip()
+        target = val.strip()
+    return target
+
+
+def _workshop_item_root(path: Path) -> Path | None:
+    parts = [part.casefold() for part in path.parts]
+    for i in range(len(parts) - 3):
+        if (
+            parts[i] == "workshop"
+            and parts[i + 1] == "content"
+            and parts[i + 2].isascii()
+            and parts[i + 2].isdecimal()
+            and parts[i + 3].isascii()
+            and parts[i + 3].isdecimal()
+        ):
+            return Path(*path.parts[: i + 4])
+    return None
+
+
+def doorstop_bepinex(root: Path) -> Path | None:
+    """解析 doorstop_config.ini 的 targetAssembly 并安全定位其 BepInEx 目录。"""
+    root_abs = Path(os.path.abspath(root))
+    if _has_link(root_abs):
+        return None
+    ini = root_abs / "doorstop_config.ini"
+    if not ini.is_file() or _is_link(ini):
+        return None
+    try:
+        if ini.stat().st_size > 1_000_000:
+            return None
+        raw_val = _parse_doorstop_target(ini.read_text("utf-8-sig", errors="replace"))
+    except OSError:
+        return None
+    if not raw_val:
+        return None
+    raw_target = Path(raw_val.replace("\\", "/"))
+    if raw_target.is_absolute():
+        cur = Path(os.path.abspath(raw_target))
+    else:
+        cur = root_abs
+        for part in raw_target.parts:
+            if part in ("", "."):
+                continue
+            if part == "..":
+                cur = cur.parent
+            else:
+                cur = cur / part
+                if _is_link(cur):
+                    return None
+    norm_target = Path(os.path.abspath(cur))
+    if _has_link(norm_target) or not norm_target.exists():
+        return None
+    if norm_target.is_relative_to(root_abs) and norm_target != root_abs:
+        boundary = root_abs
+    else:
+        ws_root = _workshop_item_root(norm_target)
+        if ws_root is None or norm_target == ws_root:
+            return None
+        boundary = ws_root
+    for parent in norm_target.parents:
+        if parent == boundary or not parent.is_relative_to(boundary):
+            break
+        if parent.name.casefold() == "bepinex" and parent.is_dir() and not _is_link(parent):
+            return parent
+    sibling = norm_target.parent / "BepInEx"
+    if sibling.is_relative_to(boundary) and sibling.is_dir() and not _is_link(sibling):
+        return sibling
+    return None
+
+
+def _has_entries(path: Path) -> bool:
+    try:
+        return path.is_dir() and any(path.iterdir())
+    except OSError:
+        return False
+
+
 def discover(steam=None):
     steam = (steam or steam_path()).absolute()
     libraries = [steam]
@@ -60,10 +210,9 @@ def discover(steam=None):
             r'"path"\s*"([^"]+)"', vdf.read_text("utf-8-sig", errors="replace"), re.IGNORECASE
         )
         libraries.extend(Path(x.replace("\\\\", "\\")) for x in paths)
+    libraries = [lib for lib in dict.fromkeys(libraries) if lib.is_absolute()]
     games = []
-    for library in dict.fromkeys(libraries):
-        if not library.is_absolute():
-            continue
+    for library in libraries:
         apps = library / "steamapps"
         for manifest in sorted(apps.glob("appmanifest_*.acf")):
             try:
@@ -78,13 +227,22 @@ def discover(steam=None):
             root = apps / "common" / sub
             if not root.is_dir():
                 continue
+            workshop = apps / "workshop/content" / app
+            if not _has_entries(workshop):
+                for other in libraries:
+                    if other == library:
+                        continue
+                    candidate = other / "steamapps/workshop/content" / app
+                    if _has_entries(candidate):
+                        workshop = candidate
+                        break
             games.append(
                 {
                     "game": GAMES.get(app, ("generic",))[0],
                     "appid": app,
                     "name": fields.get("name", sub),
                     "root": str(root),
-                    "workshop": str(apps / "workshop/content" / app),
+                    "workshop": str(workshop),
                     "build": fields.get("buildid", ""),
                 }
             )
@@ -128,4 +286,10 @@ def managers(ctx):
         for folder in ["BepInEx", "smapi-internal", "MelonLoader", "UE4SS"]
         if (ctx.root / folder).is_dir()
     ]
+    if "BepInEx" not in loaders and doorstop_bepinex(ctx.root):
+        loaders.append("BepInEx (Doorstop)")
+    if (ctx.root / "mts-launcher.jar").is_file():
+        loaders.append("ModTheSpire")
+    if (ctx.root / "tModLoader.dll").is_file():
+        loaders.append("tModLoader")
     return {"manager_traces_on_pc": result, "loaders_in_game": loaders}

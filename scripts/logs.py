@@ -6,8 +6,10 @@ from pathlib import Path
 
 ERROR = re.compile(
     r"\b(?:errors?|fatal|crash(?:ed)?|fail(?:ed|ure)?|(?:\w+\.)*\w*exception|"
-    r"could not (?:find|load|resolve)|missing (?:method|dependency|assembly)|"
-    r"incompatible|patch operation .*failed|skipped mods)\b|错误|崩溃|加载失败|缺少依赖",
+    r"could not (?:find|load|resolve)|missing (?:method|dependency|assembly|mods?)|"
+    r"incompatible|patch operation .*failed|skipped mods|"
+    r"modexception|stack trace|exception in thread|lua error|error\s*:\s*general)\b|"
+    r"\[(?:Error|Fatal)\s*:|\[ERROR\]|\bERR:|错误|崩溃|加载失败|缺少依赖",
     re.IGNORECASE,
 )
 SAFE = re.compile(
@@ -42,6 +44,21 @@ def startup_summary(text):
         matches = re.findall(pattern, text)
         if matches:
             counts[kind] = int(matches[-1])
+    if "mods" not in counts:
+        isaac_mods = {m.strip() for m in re.findall(r"Updating mod '([^']+)'", text) if m.strip()}
+        if isaac_mods:
+            counts["mods"] = len(isaac_mods)
+    if "mods" not in counts:
+        bepinex_plugins = {
+            m.strip() for m in re.findall(r"Loading \[([^\]]+)\]", text) if m.strip()
+        }
+        if bepinex_plugins:
+            counts["bepinex_plugins"] = len(bepinex_plugins)
+        tml_mods = {
+            m.strip() for m in re.findall(r"Loading Mod:\s*([^\r\n]+)", text) if m.strip()
+        }
+        if tml_mods:
+            counts["tml_mods"] = len(tml_mods)
     ids = []
     if "Mod List:" in text:
         section = text.rsplit("Mod List:", 1)[-1].lstrip()
