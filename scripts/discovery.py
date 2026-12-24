@@ -22,6 +22,7 @@ GAMES = {
     "281990": ("stellaris", "群星", "Stellaris"),
     "881100": ("noita", "Noita", "女巫"),
     "1920960": ("vpet", "桌宠", "虚拟桌宠", "虚拟桌宠模拟器", "VPet", "VPet Simulator"),
+    "4348910": ("probably_stolen", "深空当铺", "深空当铺：可能是偷的", "深空当铺可能是偷的", "Probably Stolen"),
 }
 PROCESSES = {
     "kenshi": ["kenshi_x64.exe", "kenshi_x32.exe", "kenshi.exe", "Kenshi Mod Manager.exe"],
@@ -41,6 +42,7 @@ PROCESSES = {
     "stellaris": ["stellaris.exe", "dowser.exe"],
     "noita": ["noita.exe", "noita_dev.exe"],
     "vpet": ["VPet-Simulator.Windows.exe", "VPet.Solution.exe"],
+    "probably_stolen": ["Probably Stolen.exe"],
 }
 MANAGERS = {
     "Mod Organizer 2": ("LOCALAPPDATA", "ModOrganizer"),

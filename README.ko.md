@@ -21,7 +21,7 @@
 
 ## 지원 게임
 
-### 전용 어댑터 (14종)
+### 전용 어댑터 (15종)
 
 | 게임 | AppID | 모드 | 핵심 지원 내용 |
 | --- | --- | --- | --- |
@@ -39,6 +39,7 @@
 | **Don't Starve Together** | `322330` | 읽기 전용 진단 | `modinfo.lua` 정적 구문 파싱, `Master`/`Caves` `modoverrides.lua` 샤드 불일치 점검 |
 | **Stellaris** | `281990` | 읽기 전용 진단 | `dlc_load.json` 및 `.mod` 유령 경로(누락 파일) 탐지, 하단 덮어쓰기 순서, `replace_path` 충돌 |
 | **VPet Simulator** | `1920960` | 읽기 전용 진단 | `info.lps` 및 `Setting.lps`(`onmod` / `passmod`), 미승인 코드 DLL 경고 |
+| **Probably Stolen** | `4348910` | 읽기 전용 진단 | 네이티브 Unity `manifest.xml`, `<Prerequisites>`, `<Assemblies>` DLL/충돌 검사, `<Capabilities>` 권한 및 `[ModLoader]`/`[ModSteamGuard]` 로그 |
 
 ### 강화된 범용 모드 (`generic`)
 - 그 외 모든 Steam 또는 수동 설치 게임에 대해 `BepInEx`(`doorstop_config.ini` 경유 창작마당 버전 포함), `MelonLoader`, `info.ini`, `manifest.json`, `mod.xml`, `workshop.json` 및 일반 로그를 읽기 전용으로 분석합니다.
@@ -90,7 +91,7 @@ game-mod-doctor/
 │   ├── diagnosis.md          # 진단 증거, 로그 분석 및 로컬 규칙 안내
 │   ├── repair.md             # 가역 수정, 복구 및 이진 탐색 안내
 │   ├── security.md           # 정적 악성코드 검사, 해시 조회 및 리버싱 연계 안내
-│   └── games/                # 14종 게임별 전용 레퍼런스
+│   └── games/                # 15종 게임별 전용 레퍼런스
 └── scripts/
     ├── doctor.py             # CLI 진입점 (UTF-8 JSON 출력)
     ├── discovery.py          # 다중 Steam 라이브러리 및 Windows 폴더 탐색
@@ -102,7 +103,7 @@ game-mod-doctor/
     ├── patches.py            # 독립 XML / Content Patcher 패치 생성기
     ├── knowledge.py          # 버전 범위 로컬 규칙 및 이력 저장소
     ├── models.py             # 공통 데이터 계약
-    └── adapters/             # 14종 게임 전용 어댑터 + 범용 폴백
+    └── adapters/             # 15종 게임 전용 어댑터 + 범용 폴백
 ```
 
 ## 안전 및 개인정보 보호 원칙

@@ -49,7 +49,7 @@ def diagnose(report):
                     report.issue("version", text, mod.path, severity)
                 elif comparison is None:
                     report.issue("unverified_version", text, mod.path, "info")
-    if report.active:
+    if report.active and report.ctx.game not in {"stardew", "tmodloader", "isaac"}:
         try:
             sorted_ids = arrange(report, report.active)
             if sorted_ids != report.active:

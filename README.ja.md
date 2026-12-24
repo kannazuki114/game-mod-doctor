@@ -21,7 +21,7 @@
 
 ## 対応ゲーム
 
-### 専用アダプター（14 タイトル）
+### 専用アダプター（15 タイトル）
 
 | ゲーム | AppID | モード | 主な対応内容 |
 | --- | --- | --- | --- |
@@ -39,6 +39,7 @@
 | **Don't Starve Together** | `322330` | 読み取り専用診断 | `modinfo.lua` の静的字句解析、`Master`/`Caves` 間 `modoverrides.lua` 不整合チェック |
 | **Stellaris** | `281990` | 読み取り専用診断 | `dlc_load.json` と `.mod` の実体欠損（ゴーストパス）検出、下位優先順序、`replace_path` 競合 |
 | **VPet Simulator** | `1920960` | 読み取り専用診断 | `info.lps`・`Setting.lps`（`onmod` / `passmod`）、未許可コード DLL 警告 |
+| **Probably Stolen** | `4348910` | 読み取り専用診断 | ネイティブ Unity `manifest.xml`、`<Prerequisites>`、`<Assemblies>` DLL 整合・同名衝突、`<Capabilities>` 権限、`[ModLoader]`/`[ModSteamGuard]` ログ |
 
 ### 強化版汎用モード（`generic`）
 - 上記以外の Steam／カスタム導入ゲームに対しても、`BepInEx`（`doorstop_config.ini` 経由の Workshop 版を含む）、`MelonLoader`、`info.ini`、`manifest.json`、`mod.xml`、`workshop.json` および主要ログを読み取り専用で解析します。
@@ -90,7 +91,7 @@ game-mod-doctor/
 │   ├── diagnosis.md          # 診断・ログ解析・ローカルルール指針
 │   ├── repair.md             # 可逆修復・ロールバック・二分探索手順
 │   ├── security.md           # 静的マルウェア監査・ハッシュ照会・逆アセンブル連携指針
-│   └── games/                # 14 タイトル別リファレンス
+│   └── games/                # 15 タイトル別リファレンス
 └── scripts/
     ├── doctor.py             # CLI エントリポイント（UTF-8 JSON 出力）
     ├── discovery.py          # マルチライブラリ Steam / Windows フォルダ検出
@@ -102,7 +103,7 @@ game-mod-doctor/
     ├── patches.py            # 独立 XML / Content Patcher パッチ生成
     ├── knowledge.py          # バージョン紐付けルール・履歴管理
     ├── models.py             # 共通データモデル
-    └── adapters/             # 14 ゲーム専用アダプター + 汎用アダプター
+    └── adapters/             # 15 ゲーム専用アダプター + 汎用アダプター
 ```
 
 ## 安全性とプライバシー

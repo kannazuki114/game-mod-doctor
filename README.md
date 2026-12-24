@@ -21,7 +21,7 @@ An Agent Skill for **Google Antigravity** (compatible with the [Agent Skills](ht
 
 ## Supported Games
 
-### Dedicated Adapters (14 Games)
+### Dedicated Adapters (15 Games)
 
 | Game | AppID | Mode | Highlights |
 | --- | --- | --- | --- |
@@ -39,6 +39,7 @@ An Agent Skill for **Google Antigravity** (compatible with the [Agent Skills](ht
 | **Don't Starve Together** | `322330` | Read-Only Analysis | Static Lua lexical parsing of `modinfo.lua`, `Master`/`Caves` `modoverrides.lua` shard mismatch checks |
 | **Stellaris** | `281990` | Read-Only Analysis | `dlc_load.json` & `.mod` ghost-path detection, bottom-wins load order, `replace_path` conflicts |
 | **VPet Simulator** | `1920960` | Read-Only Analysis | `info.lps` & `Setting.lps` (`onmod` / `passmod`), unapproved DLL code-mod alerts |
+| **Probably Stolen** | `4348910` | Read-Only Analysis | Native Unity `manifest.xml`, `<Prerequisites>`, `<Assemblies>` DLL/collision checks, `<Capabilities>`, `Player.log` `[ModLoader]`/`[ModSteamGuard]` |
 
 ### Enhanced Generic Mode (`generic`)
 - Works read-only for any other Steam or custom-installed game, automatically recognizing `BepInEx` (including Workshop-hosted BepInEx via `doorstop_config.ini`), `MelonLoader`, `info.ini`, `manifest.json`, `mod.xml`, `workshop.json`, and common log formats.
@@ -91,7 +92,7 @@ game-mod-doctor/
 │   ├── diagnosis.md          # Evidence, log analysis & local rules reference
 │   ├── repair.md             # Transactional plan/apply/restore & bisect reference
 │   ├── security.md           # Static malware audit, VirusTotal hash & RE escalation guide
-│   └── games/                # 14 dedicated per-game reference guides
+│   └── games/                # 15 dedicated per-game reference guides
 └── scripts/
     ├── doctor.py             # CLI entrypoint (UTF-8 JSON stdout)
     ├── discovery.py          # Multi-library Steam & Windows folder discovery
@@ -103,7 +104,7 @@ game-mod-doctor/
     ├── patches.py            # Standalone XML / Content Patcher patch generator
     ├── knowledge.py          # Version-scoped local rules & history store
     ├── models.py             # Shared data contracts
-    └── adapters/             # 14 dedicated game adapters + generic fallback
+    └── adapters/             # 15 dedicated game adapters + generic fallback
 ```
 
 ## Safety & Privacy Boundaries

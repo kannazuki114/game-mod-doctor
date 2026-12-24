@@ -25,6 +25,7 @@ from adapters import (
     isaac,
     kenshi,
     noita,
+    probably_stolen,
     stardew,
     stellaris,
     sts,
@@ -35,7 +36,7 @@ from adapters import (
 )
 from diagnostics import asset_overlaps, diagnose, older
 from discovery import PROCESSES, discover, managers, resolve
-from load_order import arrange, closure, isolation
+from load_order import arrange, closure, index, isolation
 from logs import analyze
 from models import Changes
 from patches import plan_patch
@@ -49,6 +50,7 @@ ADAPTERS = {
     "isaac": isaac,
     "kenshi": kenshi,
     "noita": noita,
+    "probably_stolen": probably_stolen,
     "stardew": stardew,
     "stellaris": stellaris,
     "sts": sts,
@@ -57,7 +59,7 @@ ADAPTERS = {
     "vpet": vpet,
     "zomboid": zomboid,
 }
-READONLY_GAMES = {"darkest", "elin", "generic", "dst", "stellaris", "vpet"}
+READONLY_GAMES = {"darkest", "elin", "generic", "dst", "stellaris", "vpet", "probably_stolen"}
 UNORDERED_GAMES = {"stardew", "tmodloader", "isaac"}
 STATE = Path(os.getenv("LOCALAPPDATA", Path.home() / ".local/share")) / "GameModDoctor"
 
@@ -191,7 +193,7 @@ def summary(report, args, valid, stale):
         status = "unknown"
     elif ctx.game == "stardew":
         status = "candidate"
-    elif ctx.game == "dst":
+    elif ctx.game in ("dst", "probably_stolen"):
         status = "configured" if (report.active or report.config) else "unknown"
     else:
         status = "configured"
@@ -284,8 +286,20 @@ def intended(report, args, edges):
                 else f"{report.ctx.game} 由加载器或游戏自行管理顺序，只支持启停"
             )
             raise ValueError(msg)
-        edges = []
-    result = arrange(report, order, edges)
+        groups = index(report)
+        keys = [s.casefold() for s in order]
+        if len(set(keys)) != len(keys):
+            raise ValueError("列表含重复 ID")
+        rank = set(keys)
+        for key in keys:
+            if len(groups[key]) != 1:
+                raise ValueError(f"找不到唯一 Mod: {key}")
+            for dep in groups[key][0].requires:
+                if dep.casefold() not in rank:
+                    raise ValueError(f"{groups[key][0].id} 需要先启用 {dep}")
+        result = [groups[key][0].id for key in keys]
+    else:
+        result = arrange(report, order, edges)
     selected = {m.id.casefold(): m for m in report.mods if m.id in result}
     for mod in selected.values():
         for dep, version in mod.minimum.items():
@@ -389,6 +403,11 @@ def execute(argv=None):
     if args.action == "discover":
         return {"games": games}
     if args.action == "audit" and args.path:
+        if args.export:
+            protected = [args.path.absolute()]
+            protected.extend(Path(item[k]) for item in games for k in ("root", "workshop"))
+            if any(args.state.resolve().is_relative_to(path.resolve()) for path in protected if path):
+                raise ValueError("状态目录必须位于扫描目标、游戏和工坊目录之外")
         output = security.audit_path(args.path, full=args.full)
         if args.export:
             output["report"] = knowledge.store(args.state, "reports", uuid4().hex, output)
@@ -426,7 +445,7 @@ def execute(argv=None):
         if args.audit:
             output["security"] = security.audit_report(report, only_active=args.only_active, full=args.full)
         output["stale_patches"] = knowledge.stale_patches(state, report, env)
-        if report.active:
+        if report.active and ctx.game not in UNORDERED_GAMES:
             try:
                 output["suggested_order"] = arrange(report, report.active, edges)
             except ValueError as e:
@@ -482,7 +501,17 @@ def execute(argv=None):
             else after.active != order
         ):
             raise ValueError("复读的启用列表与计划不一致")
-        arrange(after, after.active)
+        if ctx.game not in UNORDERED_GAMES:
+            arrange(after, after.active)
+        else:
+            groups = index(after)
+            active_keys = {s.casefold() for s in after.active}
+            for key in active_keys:
+                if len(groups[key]) != 1:
+                    raise ValueError(f"找不到唯一 Mod: {key}")
+                for dep in groups[key][0].requires:
+                    if dep.casefold() not in active_keys:
+                        raise ValueError(f"{groups[key][0].id} 需要先启用 {dep}")
         if spec and ctx.game == "barotrauma" and any(i["code"] == "item-xml" for i in after.issues):
             raise ValueError("物品 XML 未通过验证")
 

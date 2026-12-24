@@ -8,8 +8,9 @@ ERROR = re.compile(
     r"\b(?:errors?|fatal|crash(?:ed)?|fail(?:ed|ure)?|(?:\w+\.)*\w*exception|"
     r"could not (?:find|load|resolve)|missing (?:method|dependency|assembly|mods?)|"
     r"incompatible|patch operation .*failed|skipped mods|"
-    r"modexception|stack trace|exception in thread|lua error|error\s*:\s*general)\b|"
-    r"\[(?:Error|Fatal)\s*:|\[ERROR\]|\bERR:|错误|崩溃|加载失败|缺少依赖",
+    r"modexception|stack trace|exception in thread|lua error|error\s*:\s*general|"
+    r"trust check failed|activation refused|stopped by modsteamguard|undeclared capabilities)\b|"
+    r"\[ModSteamGuard\]\s+Blocked|\[(?:Error|Fatal)\s*:|\[ERROR\]|\bERR:|错误|崩溃|加载失败|缺少依赖",
     re.IGNORECASE,
 )
 SAFE = re.compile(
@@ -44,10 +45,20 @@ def startup_summary(text):
         matches = re.findall(pattern, text)
         if matches:
             counts[kind] = int(matches[-1])
+    ps_matches = re.findall(r"\[ModLoader\] === (\d+) mod\(s\) registered, (\d+) enabled ===", text)
+    if ps_matches:
+        reg_n, en_n = ps_matches[-1]
+        counts["registered"] = int(reg_n)
+        counts["mods"] = int(en_n)
     if "mods" not in counts:
         isaac_mods = {m.strip() for m in re.findall(r"Updating mod '([^']+)'", text) if m.strip()}
         if isaac_mods:
             counts["mods"] = len(isaac_mods)
+    ps_matches = re.findall(r"\[ModLoader\] === (\d+) mod\(s\) registered, (\d+) enabled ===", text)
+    if ps_matches:
+        reg_n, en_n = ps_matches[-1]
+        counts["registered"] = int(reg_n)
+        counts["mods"] = int(en_n)
     if "mods" not in counts:
         bepinex_plugins = {
             m.strip() for m in re.findall(r"Loading \[([^\]]+)\]", text) if m.strip()

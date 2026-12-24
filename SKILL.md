@@ -1,6 +1,6 @@
 ---
 name: game-mod-doctor
-description: "Use when a player asks to diagnose, sort, enable, disable, patch, test, audit for malware/trojans, or restore game mods, a Steam Workshop load order or modded game crash. 适用于游戏 Mod 排错、闪退、红字、前置缺失、汉化覆盖、更新后失效、模组排序、兼容补丁及藏毒/木马/窃密 Mod 静态查毒与安装前安检，包括潜渊症、剑士、暗黑地牢、杀戮尖塔 1、杀戮尖塔 2 (Slay the Spire)、Elin、星露谷、泰拉瑞亚 tModLoader、僵尸毁灭工程 (Project Zomboid)、以撒的结合、饥荒联机版 (Don't Starve Together)、群星 Stellaris、Noita、桌宠 VPet 及其他游戏的本机清单和日志。Don't use for Antigravity plugin/MCP troubleshooting or general software dependency errors."
+description: "Use when a player asks to diagnose, sort, enable, disable, patch, test, audit for malware/trojans, or restore game mods, a Steam Workshop load order or modded game crash. 适用于游戏 Mod 排错、闪退、红字、前置缺失、汉化覆盖、更新后失效、模组排序、兼容补丁及藏毒/木马/窃密 Mod 静态查毒与安装前安检，包括潜渊症、剑士、暗黑地牢、杀戮尖塔 1、杀戮尖塔 2 (Slay the Spire)、Elin、星露谷、泰拉瑞亚 tModLoader、僵尸毁灭工程 (Project Zomboid)、以撒的结合、饥荒联机版 (Don't Starve Together)、群星 Stellaris、Noita、桌宠 VPet、深空当铺 (Probably Stolen) 及其他游戏的本机清单和日志。Don't use for Antigravity plugin/MCP troubleshooting or general software dependency errors."
 ---
 
 # Game Mod Doctor · 游戏模组排错
@@ -49,6 +49,7 @@ py -3 -B $doctor scan --game '潜渊症'; if ($LASTEXITCODE -ne 0) { Write-Error
 - [饥荒联机版 dst](references/games/dst.md) · 只读分析 modinfo.lua、集群分片一致与日志
 - [群星 Stellaris stellaris](references/games/stellaris.md) · 只读分析 dlc_load.json、幽灵路径与覆盖冲突
 - [桌宠 VPet vpet](references/games/vpet.md) · 只读分析 Setting.lps onmod/passmod 与插件放行
+- [深空当铺 probably_stolen](references/games/probably_stolen.md) · 只读分析 manifest.xml、前置依赖、DLL 声明与权限体系
 
 ## 完成条件
 

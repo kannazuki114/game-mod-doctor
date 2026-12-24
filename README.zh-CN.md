@@ -21,7 +21,7 @@
 
 ## 支持的游戏
 
-### 14 款专用适配器
+### 15 款专用适配器
 
 | 游戏 | Steam AppID | 适配级别 | 核心能力 |
 | --- | --- | --- | --- |
@@ -39,6 +39,7 @@
 | **饥荒联机版 (Don't Starve Together)** | `322330` | 深度只读诊断 | 纯词法解析 `modinfo.lua`、`Master`/`Caves` `modoverrides.lua` 双分片一致性校验 |
 | **群星 (Stellaris)** | `281990` | 深度只读诊断 | `dlc_load.json` 与 `.mod` 幽灵路径检测、下方覆盖顺序、`replace_path` 冲突排查 |
 | **虚拟桌宠模拟器 (VPet)** | `1920960` | 深度只读诊断 | `info.lps` 与 `Setting.lps`（`onmod`/`passmod`）、未放行代码 DLL 告警 |
+| **深空当铺 (Probably Stolen)** | `4348910` | 深度只读诊断 | 原生 Unity `manifest.xml`、前置依赖、`<Assemblies>` DLL 与本体同名冲突、`<Capabilities>` 权限与 `[ModLoader]`/`[ModSteamGuard]` 日志 |
 
 ### 增强通用模式（`generic`）
 - 对其他任意 Steam 或自定义目录游戏提供保守只读分析，自动识别 `BepInEx`（含通过 `doorstop_config.ini` 挂载的工坊版 BepInEx）、`MelonLoader`、`info.ini`、`manifest.json`、`mod.xml`、`workshop.json` 及常见日志。
@@ -91,7 +92,7 @@ game-mod-doctor/
 │   ├── diagnosis.md          # 诊断取证、日志分析与本机规则手册
 │   ├── repair.md             # 可逆事务修改、恢复与二分试跑手册
 │   ├── security.md           # 藏毒静态排查、哈希核验与逆向复核手册
-│   └── games/                # 14 份分游戏专用排查文档
+│   └── games/                # 15 份分游戏专用排查文档
 └── scripts/
     ├── doctor.py             # CLI 主入口（UTF-8 JSON 输出）
     ├── discovery.py          # 多库 Steam 与 Windows 文档目录发现
@@ -103,7 +104,7 @@ game-mod-doctor/
     ├── patches.py            # 独立 XML / Content Patcher 补丁生成
     ├── knowledge.py          # 版本作用域本机规则与历史记录
     ├── models.py             # 共享数据契约
-    └── adapters/             # 14 款专用游戏适配器 + 通用适配器
+    └── adapters/             # 15 款专用游戏适配器 + 通用适配器
 ```
 
 ## 安全与隐私原则

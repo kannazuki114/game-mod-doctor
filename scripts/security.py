@@ -25,7 +25,7 @@ MAX_FILES = 50_000
 MAX_TEXT_BYTES = 4 * 1024 * 1024
 MAX_BIN_BYTES = 16 * 1024 * 1024
 MAX_ARCHIVE_ENTRIES = 20_000
-MAX_ARCHIVE_MEMBER = 8 * 1024 * 1024
+MAX_ARCHIVE_MEMBER = 16 * 1024 * 1024
 MAX_ARCHIVE_TOTAL = 32 * 1024 * 1024
 BOMB_RATIO = 100
 BOMB_MIN_UNCOMPRESSED = 4 * 1024 * 1024
@@ -114,59 +114,77 @@ DOUBLE_EXT_RE = re.compile(
     re.IGNORECASE,
 )
 
-# C 级快速子串预筛：99% 良性 .class / 数据文件跳过全量正则扫描，零漏检大幅提速
-FAST_PREFILTER_BYTES = (
-    b"http://",
-    b"https://",
-    b"webhook",
-    b"telegram",
-    b"powershell",
-    b"pwsh",
-    b"invoke-expression",
-    b"downloadstring",
-    b"downloadfile",
-    b"mshta",
-    b"certutil",
-    b"bitsadmin",
-    b"regsvr32",
-    b"chrome",
-    b"edge",
-    b"firefox",
-    b"leveldb",
-    b"loginusers",
-    b"cryptunprotectdata",
-    b"protecteddata",
-    b"exodus.wallet",
-    b"electrum",
-    b"nkbihfbe",
-    b"mppreference",
-    b"amsiscanbuffer",
-    b"virtualalloc",
-    b"writeprocessmemory",
-    b"createremotethread",
-    b"currentversion\\run",
-    b"currentversion/run",
-    b"schtasks",
-    b"programs\\startup",
-    b"processstartinfo",
-    b"process.start",
-    b"process::start",
-    b"shellexecute",
-    b"winexec",
-    b"processbuilder",
-    b"java/lang/runtime",
-    b"os.execute",
-    b"io.popen",
-    b"loadlib",
-    b"ffi.load",
-    b"assembly.load",
-    b"assembly::load",
-    b"urlclassloader",
-    b"defineclass",
-    b"frombase64string",
-    b"loadstring",
-    b"\\x",
+# C 级快速子串预筛：覆盖全部检测规则关键词，避免误跳过有效载荷
+FAST_PREFILTER_TOKENS = (
+    "http://",
+    "https://",
+    "webhook",
+    "telegram",
+    "powershell",
+    "pwsh",
+    "invoke-expression",
+    "iex",
+    "invoke-webrequest",
+    "downloadstring",
+    "downloadfile",
+    "downloaddata",
+    "urldownloadtofile",
+    "internetopenurl",
+    "mshta",
+    "certutil",
+    "bitsadmin",
+    "regsvr32",
+    "chrome",
+    "edge",
+    "firefox",
+    "leveldb",
+    "login data",
+    "local state",
+    "loginusers",
+    "cryptunprotectdata",
+    "protecteddata",
+    "exodus.wallet",
+    "electrum",
+    "wallet.dat",
+    "nkbihfbe",
+    "mppreference",
+    "amsiscanbuffer",
+    "etweventwrite",
+    "virtualalloc",
+    "writeprocessmemory",
+    "createremotethread",
+    "ntcreatethreadex",
+    "queueuserapc",
+    "setthreadcontext",
+    "currentversion\\run",
+    "currentversion/run",
+    "schtasks",
+    "programs\\startup",
+    "processstartinfo",
+    "process.start",
+    "process::start",
+    "shellexecute",
+    "winexec",
+    "processbuilder",
+    "java/lang/runtime",
+    "os.execute",
+    "io.popen",
+    "loadlib",
+    "ffi.load",
+    "assembly.load",
+    "assembly::load",
+    "urlclassloader",
+    "defineclass",
+    "frombase64string",
+    "base64",
+    "atob",
+    "loadstring",
+    "load(",
+    "eval(",
+    "exec(",
+    "\\x",
 )
+FAST_PREFILTER_BYTES = tuple(t.encode("ascii") for t in FAST_PREFILTER_TOKENS)
 
 EXEC_URL_EXTS = (".exe", ".ps1", ".bat", ".cmd", ".vbs", ".dll", ".msi", ".scr", ".hta", ".zip")
 
@@ -405,9 +423,27 @@ def _extract_binary_text(data: bytes, include_utf16: bool = True) -> str:
     return "\n".join(parts)
 
 
+def _decode_text(raw: bytes) -> str:
+    """Decode script/text payloads across UTF-16 BOM, raw UTF-16LE, UTF-8-SIG, and GB18030."""
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16", "replace")
+    sample = raw[:400]
+    if len(sample) >= 8 and sample.count(b"\x00") > len(sample) // 4:
+        return raw.decode("utf-16-le", "replace")
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("gb18030", "replace")
+
+
 def _needs_deep_scan(raw: bytes) -> bool:
     low = raw.lower()
     return any(tok in low for tok in FAST_PREFILTER_BYTES)
+
+
+def _needs_deep_scan_text(text: str) -> bool:
+    low = text.lower()
+    return any(tok in low for tok in FAST_PREFILTER_TOKENS)
 
 
 def _is_exec_url(url: str) -> bool:
@@ -569,58 +605,65 @@ def _analyze_text(text: str, kind: str, is_noita_unrestricted: bool = False) -> 
     return hits
 
 
-def _tmod_entries(data: bytes) -> list[tuple[str, int, int, int]]:
-    """Parse TMOD header & entry table -> list of (name, data_offset, uncomp_len, comp_len)."""
-    if len(data) < 300 or data[:4] != b"TMOD":
-        return []
-    pos = 4
+def _read_tmod_table(path: Path) -> tuple[list[tuple[str, int, int, int]], int, int]:
+    """Stream-parse TMOD entry table without loading media payloads into memory.
 
-    def rstr(p: int) -> tuple[str, int]:
+    Returns (entries, total_entry_count, data_start_offset).
+    """
+    file_size = path.stat().st_size
+    if file_size < 300:
+        return [], 0, 0
+
+    def read_exact(stream, n: int) -> bytes:
+        buf = stream.read(n)
+        if len(buf) != n:
+            raise EOFError("truncated tmod")
+        return buf
+
+    def read_str(stream) -> str:
         shift = length = 0
-        while p < len(data):
-            byte = data[p]
-            p += 1
+        for _ in range(5):
+            byte = read_exact(stream, 1)[0]
             length |= (byte & 0x7F) << shift
             if not (byte & 0x80):
                 break
             shift += 7
-            if shift > 28:
-                raise ValueError("invalid 7-bit string")
-        if p + length > len(data):
-            raise ValueError("truncated string")
-        return data[p : p + length].decode("utf-8", "replace"), p + length
+        else:
+            raise ValueError("invalid 7-bit int")
+        if length < 0 or length > min(file_size, 1024 * 1024):
+            raise ValueError("invalid string length")
+        return read_exact(stream, length).decode("utf-8", "replace")
 
     try:
-        _, pos = rstr(pos)
-        pos += 20 + 256 + 4
-        _, pos = rstr(pos)
-        _, pos = rstr(pos)
-        if pos + 4 > len(data):
-            return []
-        cnt = struct.unpack_from("<i", data, pos)[0]
-        pos += 4
-        if cnt < 0 or cnt > 50_000:
-            return []
-        raw_meta = []
-        for _ in range(min(cnt, MAX_ARCHIVE_ENTRIES)):
-            name, pos = rstr(pos)
-            if pos + 8 > len(data):
-                return []
-            ulen, clen = struct.unpack_from("<ii", data, pos)
-            pos += 8
-            raw_meta.append((name, ulen, clen))
-        if cnt > MAX_ARCHIVE_ENTRIES:
-            return []
-        entries = []
-        cursor = pos
-        for name, ulen, clen in raw_meta:
-            if clen < 0 or ulen < 0 or cursor + clen > len(data):
-                break
-            entries.append((name, cursor, ulen, clen))
-            cursor += clen
-        return entries
-    except (ValueError, struct.error):
-        return []
+        with path.open("rb") as f:
+            if read_exact(f, 4) != b"TMOD":
+                return [], 0, 0
+            read_str(f)
+            read_exact(f, 20 + 256 + 4)
+            read_str(f)
+            read_str(f)
+            cnt = struct.unpack("<i", read_exact(f, 4))[0]
+            if cnt < 0:
+                return [], 0, 0
+            if cnt > 100_000:
+                return [], cnt, 0
+            raw_meta: list[tuple[str, int, int]] = []
+            for idx in range(cnt):
+                name = read_str(f)
+                ulen, clen = struct.unpack("<ii", read_exact(f, 8))
+                if idx < MAX_ARCHIVE_ENTRIES:
+                    raw_meta.append((name, ulen, clen))
+            data_start = f.tell()
+            entries: list[tuple[str, int, int, int]] = []
+            rel_cursor = 0
+            for name, ulen, clen in raw_meta:
+                if clen < 0 or ulen < 0 or data_start + rel_cursor + clen > file_size:
+                    break
+                entries.append((name, rel_cursor, ulen, clen))
+                rel_cursor += clen
+            return entries, cnt, data_start
+    except (OSError, EOFError, ValueError, struct.error):
+        return [], 0, 0
 
 
 class _Auditor:
@@ -780,9 +823,9 @@ class _Auditor:
                     text = _extract_binary_text(data, include_utf16=True)
                     kind = "binary"
                 else:
-                    if not _needs_deep_scan(data):
+                    text = _decode_text(data)
+                    if not _needs_deep_scan_text(text):
                         continue
-                    text = data.decode("utf-8-sig", "replace")
                     kind = "lua" if ext == ".lua" else ("script" if ext in EXEC_SCRIPT_EXTS else "data")
 
                 for sev, rule, cat, ev in _analyze_text(text, kind):
@@ -800,84 +843,108 @@ class _Auditor:
                     )
 
     def _scan_tmod(self, path: Path, mod_id: str, mod_name: str, active: bool | None) -> None:
+        entries, total_cnt, data_start = _read_tmod_table(path)
+        if total_cnt > MAX_ARCHIVE_ENTRIES:
+            self._emit(
+                mod_id=mod_id,
+                mod_name=mod_name,
+                active=active,
+                severity="medium",
+                rule="archive_too_many_entries",
+                category="evasion",
+                host_path=path,
+                display_file=str(path),
+                evidence=f"tmod entries={total_cnt} exceeds {MAX_ARCHIVE_ENTRIES}",
+            )
+        if not entries:
+            return
+        total_out = 0
         try:
-            size = path.stat().st_size
-            if size > MAX_ARCHIVE_TOTAL * 2:
-                self.skipped_large += 1
-                return
-            raw = path.read_bytes()
+            stream = path.open("rb")
         except OSError:
             return
-        entries = _tmod_entries(raw)
-        total_out = 0
-        for name, offset, ulen, clen in entries:
-            low = name.lower()
-            ext = Path(low).suffix
-            display = f"{path}::{name}"
-            if DOUBLE_EXT_RE.search(low):
-                self._emit(
-                    mod_id=mod_id,
-                    mod_name=mod_name,
-                    active=active,
-                    severity="critical",
-                    rule="double_extension",
-                    category="disguise",
-                    host_path=path,
-                    display_file=display,
-                    evidence=f"double-extension inside tmod: {name}",
-                )
-            elif ext in HIGH_RISK_EXTS:
-                self._emit(
-                    mod_id=mod_id,
-                    mod_name=mod_name,
-                    active=active,
-                    severity="high",
-                    rule="archived_executable",
-                    category="dropper",
-                    host_path=path,
-                    display_file=display,
-                    evidence=f"executable inside tmod: {name}",
-                )
-            if ext not in (BINARY_EXTS | HIGH_RISK_EXTS | {".ps1", ".bat", ".cmd", ".vbs", ".lua"}):
-                continue
-            if ulen > BOMB_MIN_UNCOMPRESSED and (clen == 0 or (ulen / max(clen, 1)) > BOMB_RATIO):
-                self._emit(
-                    mod_id=mod_id,
-                    mod_name=mod_name,
-                    active=active,
-                    severity="medium",
-                    rule="archive_bomb_suspect",
-                    category="evasion",
-                    host_path=path,
-                    display_file=display,
-                    evidence=f"abnormal tmod ratio: {clen} -> {ulen} bytes",
-                )
-                break
-            if ulen > MAX_ARCHIVE_MEMBER or total_out + ulen > MAX_ARCHIVE_TOTAL:
-                self.skipped_large += 1
-                continue
-            chunk = raw[offset : offset + clen]
-            try:
-                data = chunk if ulen == clen else zlib.decompress(chunk, -15)
-            except zlib.error:
-                continue
-            total_out += len(data)
-            inner_sha = _sha256_bytes(data)
-            text = _extract_binary_text(data) if (ext in BINARY_EXTS or _is_pe(data)) else data.decode("utf-8-sig", "replace")
-            kind = "binary" if (ext in BINARY_EXTS or _is_pe(data)) else "script"
-            for sev, rule, cat, ev in _analyze_text(text, kind):
-                self._emit(
-                    mod_id=mod_id,
-                    mod_name=mod_name,
-                    active=active,
-                    severity=sev,
-                    rule=rule,
-                    category=cat,
-                    host_path=path,
-                    display_file=display,
-                    evidence=ev,
-                    inner_sha256=inner_sha,
-                )
+        with stream:
+            for name, rel_offset, ulen, clen in entries:
+                low = name.lower()
+                ext = Path(low).suffix
+                display = f"{path}::{name}"
+                if DOUBLE_EXT_RE.search(low):
+                    self._emit(
+                        mod_id=mod_id,
+                        mod_name=mod_name,
+                        active=active,
+                        severity="critical",
+                        rule="double_extension",
+                        category="disguise",
+                        host_path=path,
+                        display_file=display,
+                        evidence=f"double-extension inside tmod: {name}",
+                    )
+                elif ext in HIGH_RISK_EXTS:
+                    self._emit(
+                        mod_id=mod_id,
+                        mod_name=mod_name,
+                        active=active,
+                        severity="high",
+                        rule="archived_executable",
+                        category="dropper",
+                        host_path=path,
+                        display_file=display,
+                        evidence=f"executable inside tmod: {name}",
+                    )
+                if ext not in (BINARY_EXTS | HIGH_RISK_EXTS | {".ps1", ".bat", ".cmd", ".vbs", ".lua"}):
+                    continue
+                if ulen > BOMB_MIN_UNCOMPRESSED and (clen == 0 or (ulen / max(clen, 1)) > BOMB_RATIO):
+                    self._emit(
+                        mod_id=mod_id,
+                        mod_name=mod_name,
+                        active=active,
+                        severity="medium",
+                        rule="archive_bomb_suspect",
+                        category="evasion",
+                        host_path=path,
+                        display_file=display,
+                        evidence=f"abnormal tmod ratio: {clen} -> {ulen} bytes",
+                    )
+                    break
+                if ulen > MAX_ARCHIVE_MEMBER or total_out + ulen > MAX_ARCHIVE_TOTAL:
+                    self.skipped_large += 1
+                    continue
+                try:
+                    stream.seek(data_start + rel_offset)
+                    chunk = stream.read(clen)
+                    if len(chunk) != clen:
+                        continue
+                    if ulen == clen:
+                        data = chunk
+                    else:
+                        dec = zlib.decompressobj(-15)
+                        data = dec.decompress(chunk, MAX_ARCHIVE_MEMBER + 1)
+                        if len(data) > MAX_ARCHIVE_MEMBER:
+                            self.skipped_large += 1
+                            continue
+                except (OSError, zlib.error):
+                    continue
+                total_out += len(data)
+                inner_sha = _sha256_bytes(data)
+                is_bin = ext in BINARY_EXTS or _is_pe(data)
+                text = _extract_binary_text(data) if is_bin else _decode_text(data)
+                if not is_bin and not _needs_deep_scan_text(text):
+                    continue
+                kind = "binary" if is_bin else ("lua" if ext == ".lua" else "script")
+                for sev, rule, cat, ev in _analyze_text(text, kind):
+                    self._emit(
+                        mod_id=mod_id,
+                        mod_name=mod_name,
+                        active=active,
+                        severity=sev,
+                        rule=rule,
+                        category=cat,
+                        host_path=path,
+                        display_file=display,
+                        evidence=ev,
+                        inner_sha256=inner_sha,
+                    )
 
     def scan_file(
         self,
@@ -991,9 +1058,9 @@ class _Auditor:
                 return
             if truncated:
                 self.skipped_large += 1
-            if not _needs_deep_scan(data):
+            text = _decode_text(data)
+            if not _needs_deep_scan_text(text):
                 return
-            text = data.decode("utf-8-sig", "replace")
             kind = "lua" if ext == ".lua" else ("script" if ext in EXEC_SCRIPT_EXTS else "data")
             for sev, rule, cat, ev in _analyze_text(text, kind, is_noita_unrestricted=is_noita_unrestricted):
                 self._emit(

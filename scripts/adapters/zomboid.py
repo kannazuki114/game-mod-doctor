@@ -355,6 +355,15 @@ def scan(ctx: Context) -> Report:
             continue
 
         key = mod.id.casefold()
+        is_template = (
+            source == "local"
+            and mod_dir.name.casefold() == "examplemod"
+            and key == "examplemod"
+        )
+        if is_template:
+            mod.metadata["template"] = True
+            r.mods.append(mod)
+            continue
         counts[key] = counts.get(key, 0) + 1
         if key in installed:
             r.issue("ambiguous_mod", f"{mod.id} 存在多个实例", mod_dir)
@@ -391,6 +400,9 @@ def scan(ctx: Context) -> Report:
         r.active.append(mod.id if mod else norm)
 
     for mod in r.mods:
+        if mod.metadata.get("template"):
+            mod.active = False
+            continue
         key = mod.id.casefold()
         if counts.get(key, 0) == 1:
             mod.active = key in seen_active
@@ -423,7 +435,8 @@ def scan(ctx: Context) -> Report:
 
 
 def plan(report: Report, order: list[str]) -> Changes:
-    mods = {m.id: m for m in report.mods}
+    non_tpl = [m for m in report.mods if not m.metadata.get("template")]
+    mods = {m.id: m for m in non_tpl}
     folded_order = {x.casefold() for x in order}
     if (
         not report.writable
@@ -431,7 +444,7 @@ def plan(report: Report, order: list[str]) -> Changes:
         or len(order) != len(set(order))
         or len(folded_order) != len(order)
         or not set(order) <= mods.keys()
-        or len({m.id.casefold() for m in report.mods}) != len(report.mods)
+        or len({m.id.casefold() for m in non_tpl}) != len(non_tpl)
     ):
         raise ValueError("僵尸毁灭工程配置或目标排序列表存在歧义")
 
